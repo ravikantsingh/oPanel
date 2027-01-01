@@ -36,20 +36,31 @@ if [ "$ACTION" == "letsencrypt" ]; then
     EMAIL=$(echo "$PAYLOAD" | jq -r '.email // "admin@'$DOMAIN'"')
     echo "Starting Let's Encrypt provisioning for $DOMAIN..."
 
-    # 1. Use the bulletproof webroot method instead of the buggy Nginx plugin
-    certbot certonly --webroot -w "$WEBROOT" -d "$DOMAIN" -d "www.$DOMAIN" --non-interactive --agree-tos -m "$EMAIL" --deploy-hook "nginx -s reload"
+    SERVER_IP=$(curl -4 -fsS --max-time 5 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')
+
+    # Always include primary domain; include www. ONLY if its A record resolves to this server
+    CERTBOT_DOMAINS=(-d "$DOMAIN")
+    WWW_IP=$(getent ahostsv4 "www.$DOMAIN" 2>/dev/null | awk '{print $1; exit}')
+    if [ -n "$WWW_IP" ] && [ "$WWW_IP" = "$SERVER_IP" ]; then
+        CERTBOT_DOMAINS+=(-d "www.$DOMAIN")
+        echo "DNS verified for www.$DOMAIN ($WWW_IP). Including in certificate."
+    else
+        echo "Skipping www.$DOMAIN (DNS does not point to $SERVER_IP)."
+    fi
+
+    certbot certonly --webroot -w "$WEBROOT" --cert-name "$DOMAIN" "${CERTBOT_DOMAINS[@]}" --non-interactive --agree-tos -m "$EMAIL" --deploy-hook "nginx -s reload"
     CERT_EXIT_CODE=$?
 
     if [ $CERT_EXIT_CODE -eq 0 ]; then
-        # 2. Safely backup the config
         cp "$VHOST" "${VHOST}.bak"
-        
-        # 3. Inject the SSL directives into Nginx (if they aren't already there)
-        if ! grep -q "listen 443 ssl" "$VHOST"; then
+
+        if grep -q "listen 443 ssl" "$VHOST"; then
+            sed -i "s|ssl_certificate .*|ssl_certificate /etc/letsencrypt/live/$DOMAIN/fullchain.pem;|g" "$VHOST"
+            sed -i "s|ssl_certificate_key .*|ssl_certificate_key /etc/letsencrypt/live/$DOMAIN/privkey.pem;|g" "$VHOST"
+        else
             sed -i "s/listen 80;/listen 80;\n    listen 443 ssl http2;\n    ssl_certificate \/etc\/letsencrypt\/live\/$DOMAIN\/fullchain.pem;\n    ssl_certificate_key \/etc\/letsencrypt\/live\/$DOMAIN\/privkey.pem;/g" "$VHOST"
         fi
 
-        # 4. Test and reload
         if nginx -t > /dev/null 2>&1; then
             /opt/panel/scripts/nginx_reload_callback.sh "$TASK_ID" > /dev/null 2>&1 &
             mysql -e "UPDATE panel_core.domains SET has_ssl = 1 WHERE domain_name = '$DOMAIN';"
@@ -66,7 +77,7 @@ if [ "$ACTION" == "letsencrypt" ]; then
         exit 1
     fi
 
-    # ==========================================
+# ==========================================
 # 2. CUSTOM CERTIFICATE INJECTION
 # ==========================================
 elif [ "$ACTION" == "custom" ]; then

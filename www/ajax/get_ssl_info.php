@@ -6,8 +6,11 @@ require_once '../classes/Database.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') exit;
 
-$domain = filter_input(INPUT_POST, 'domain', FILTER_SANITIZE_URL);
-if (!$domain) { echo json_encode(['success' => false, 'error' => 'Domain required.']); exit; }
+$domain = strtolower(trim((string)filter_input(INPUT_POST, 'domain', FILTER_SANITIZE_URL)));
+if (!$domain || !preg_match('/^(?!\-)(?:(?:[a-zA-Z\d][a-zA-Z\d\-]{0,61})?[a-zA-Z\d]\.){1,126}(?!\d+)[a-zA-Z\d]{1,63}$/', $domain)) {
+    echo json_encode(['success' => false, 'error' => 'Invalid domain.']);
+    exit;
+}
 
 $is_secured = false;
 $issuer = ''; $valid_from = ''; $valid_until = ''; $days_remaining = 0; $percent = 0; $color = 'danger';
@@ -81,7 +84,7 @@ if (file_exists($vhost)) {
 
 // --- 3. AUTO-RENEWAL STATE (Using Root Sudo Bridge) ---
 $disabled_conf = escapeshellarg("/etc/letsencrypt/renewal/$domain.conf.disabled");
-$auto_renew = (trim(shell_exec("sudo ls $disabled_conf 2>/dev/null")) !== "") ? false : true;
+$auto_renew = !file_exists("/etc/letsencrypt/renewal/{$domain}.conf.disabled");
 
 echo json_encode([
     'success' => true,

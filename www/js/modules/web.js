@@ -501,13 +501,14 @@ $(document).ready(function() {
             dataType: 'json',
             success: function(response) {
                 if(response.success) {
-                    window.showToast('success', 'SSL Provisioned', 'SSL Installed Successfully! Refreshing...');
+                    window.showToast('info', 'SSL Queued', 'SSL provisioning queued! Check Live Tasks for progress.');
                     $('#installSslModal').modal('hide');
-                    setTimeout(window.fetchDomains, 1500);
+                    $('#overview-tab').tab('show');
+                    setTimeout(window.fetchDomains, 3000);
                 } else {
                     window.showToast('error', 'Provisioning Failed', response.error);
-                    btn.prop('disabled', false).html(originalText);
                 }
+                btn.prop('disabled', false).html(originalText);
             },
             error: function() { window.showToast('error', 'Server Error', "A server error occurred."); btn.prop('disabled', false).html(originalText); }
         });
